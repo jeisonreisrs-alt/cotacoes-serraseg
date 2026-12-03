@@ -1,3 +1,4 @@
+<!-- SERRASEG v3.9 - modelo claude-sonnet-5-5 (o 4-5 foi desligado em 30/11/2026) + YOUSE segurado e total anual em 10x -->
 <!-- SERRASEG v3.8 - BRADESCO cartão comum (não Bradesco) como referência -->
 <!-- SERRASEG v3.7 - ZURICH operação/zero km/máx parcelas + título cartão seguro -->
 <html lang="pt-BR">
@@ -403,15 +404,16 @@ ZURICH (DEMONSTRATIVO DE CÁLCULO ZURICH AUTOMÓVEL):
 
 YOUSE:
 - seguradora: "Youse Seguros"
-- premio_liquido: "Total prêmio líquido / mês"
-- iof: "IOF / mês"
-- premio_total: "Prêmio total do seguro / mês"
+- premio_liquido: "—" (a Youse só informa valores mensais, que NÃO devem ser usados)
+- iof: "—" (mesmo motivo)
+- premio_total: o "Total anual" do plano com MAIS parcelas na tabela "Planos de pagamento" (ex: linha "Em 10x | 12 meses | R$ 179,26 | R$ 1.793,69" → premio_total="R$ 1.793,69"). NUNCA use o "Prêmio total do seguro / mês" nem o "Pagamento à vista".
 - validade: campo "Validade da cotação" (geralmente em dias, ex: "7 dias" — use o texto como está, não converta pra data)
 - vigencia: campo "Contrato" (ex: "12 meses")
 - fipe: a Youse NÃO mostra código FIPE, só o valor do veículo ("Valor do veículo (FIPE*): R$ X"). Use fipe="—" — NUNCA coloque esse valor em R$ no campo fipe (isso já é bug conhecido).
+- segurado e cpf: use o "Nome" e o "CPF" da seção "Dados de contato" — essa pessoa é o segurado/proponente. NÃO use o "Condutor principal": ele pode ser outra pessoa (ex: o cônjuge que dirige o carro).
 - bonus: não aparece explícito, use "—"
 - coberturas: tabela "Coberturas e os Limites Máximos de Indenização" tem colunas Cobertura/Carência e Franquia/LMI/Prêmio líq. mês — franquia e carência vêm juntas separadas por "/" (ex: "Não há / Não há" ou "Não há / R$ 5.909,00 (reduzida)"): use só a parte da FRANQUIA (depois da barra) no campo franquia, ignore a carência. As "Assistências selecionadas" (Assistência a automóvel, Vidros/retrovisores/faróis+Pequenos reparos, Carro reserva, Assistência a bike, Chaveiro auto, etc) também contam como coberturas — inclua-as na lista.
-- PAGAMENTO — ATENÇÃO, a Youse NÃO tem uma tabela progressiva de 1x até Nx como as outras seguradoras. Em vez disso, ela mostra uma tabela "Planos de pagamento" com um número PEQUENO de planos nomeados específicos (ex: só "Em 10x" e "Em 4x", não necessariamente todas as opções de 1x a 10x), cada um com seu próprio desconto, mais "Pagamento à vista" e "Pagamento à vista (pix)". NÃO repita o mesmo valor em todas as posições do array pra preencher a tabela — isso inventa dados que não existem. Em vez disso: monte parcelas_cartao como um array na posição correta de cada plano citado (posição 0 = 1x, posição 3 = 4x, posição 9 = 10x etc) usando a "Parcela mensal" de cada plano "Em Nx", preenchendo com "—" as posições de parcelamento que não foram oferecidas (ex: se só existem planos de 4x e 10x, as posições 1x,2x,3x,5x,6x,7x,8x,9x ficam "—", e as posições 4x e 10x recebem os valores correspondentes). boleto_avista: valor de "Pagamento à vista" (sem pix). debito_conta=[] e parcelas_boleto=[] (a Youse não separa débito/boleto desse jeito).
+- PAGAMENTO — a Youse mostra uma tabela "Planos de pagamento" com poucos planos (ex: "Em 10x", "Em 4x", "Pagamento à vista"). Use SOMENTE o plano com MAIS parcelas (normalmente "Em 10x") e ignore todos os outros (4x, à vista, pix). parcelas_cartao: array com N posições (N = número de parcelas desse plano), todas "—" exceto a última, que recebe a "Parcela mensal" desse plano (ex: plano Em 10x de R$ 179,26 → ["—","—","—","—","—","—","—","—","—","R$ 179,26"]). max_parcelas_sem_juros_cartao: N se a coluna "Obs" disser "Sem juros", senão "—". boleto_avista="—", debito_conta=[], parcelas_boleto=[].
 
 BRADESCO:
 - seguradora: "Bradesco Seguros"
@@ -467,10 +469,11 @@ async function chamarAPI(key, base64Pdf, prompt, tentativa) {
       'anthropic-dangerous-direct-browser-access': 'true'
     },
     body: JSON.stringify({
-      model: 'claude-sonnet-4-5',
+      model: 'claude-sonnet-5-5',
       system: 'Você retorna APENAS JSON válido, sem nenhum texto antes ou depois, sem markdown, sem explicações. Sua resposta deve começar com {{ e terminar com }}. Se o documento não contiver uma cotação de seguro auto reconhecível, retorne o JSON com os campos vazios ("—") em vez de inventar dados.',
-      max_tokens: 4000,
-      temperature: 0,
+      max_tokens: 8000,
+      thinking: { type: 'between_tools' },
+      output_config: { effort: 'low' },
       messages: [{
         role: 'user',
         content: [
@@ -624,8 +627,11 @@ function renderResult(d) {
     dadosExtraidos.coberturas = coberturas;
   }
 
+  const plY = ehYouse(d) ? planoYouse(d.parcelas_cartao) : null;
   document.getElementById('finBar').innerHTML =
-    `<div><div class="fin-label">Prêmio líquido</div><div style="font-size:13px;opacity:.8;margin-top:2px">${d.premio_liquido||'—'}</div></div>` +
+    (ehYouse(d)
+      ? `<div><div class="fin-label">Fracionamento</div><div style="font-size:13px;opacity:.8;margin-top:2px">${plY ? plY.n + 'x de ' + plY.v : '—'}</div></div>`
+      : `<div><div class="fin-label">Prêmio líquido</div><div style="font-size:13px;opacity:.8;margin-top:2px">${d.premio_liquido||'—'}</div></div>`) +
     `<div style="text-align:right"><div class="fin-label">Prêmio total</div><div class="fin-value">${d.premio_total||'—'}</div></div>`;
 
   let pgto = '';
@@ -636,11 +642,33 @@ function renderResult(d) {
       p.map((v,i) => `<div class="pgto-pill"><div class="pgto-pill-n">${i+1}x</div><div class="pgto-pill-v">${String(v!==null&&v!==undefined?v:'—').replace('R$ ','')}</div></div>`).join('') +
       `</div></div>`;
   }
+  if (ehYouse(d)) {
+    if (plY) pgto += `<div class="pgto-section"><div class="pgto-titulo">Cartão de crédito</div><div class="pgto-pills"><div class="pgto-pill"><div class="pgto-pill-n">${plY.n}x</div><div class="pgto-pill-v">${String(plY.v).replace('R$ ','')}</div></div></div></div>`;
+  } else {
   pgto += pillRow('Cartão de crédito', d.parcelas_cartao);
   pgto += pillRow('Débito em conta', d.debito_conta);
   pgto += pillRow('Boleto / carnê', d.parcelas_boleto);
-  if (d.boleto_avista) pgto += `<div class="boleto-bar"><span style="font-size:13px;font-weight:600;color:#1A2744">Boleto / PIX à vista</span><span style="font-size:16px;font-weight:700;color:#D46A1A">${d.boleto_avista}</span></div>`;
+  }
+  if (d.boleto_avista && !ehYouse(d)) pgto += `<div class="boleto-bar"><span style="font-size:13px;font-weight:600;color:#1A2744">Boleto / PIX à vista</span><span style="font-size:16px;font-weight:700;color:#D46A1A">${d.boleto_avista}</span></div>`;
   document.getElementById('pgtoPreview').innerHTML = pgto;
+}
+
+// ── Youse: mostra só o plano com mais parcelas (ex.: 10x de R$ 179,26) e o total anual ──
+function ehYouse(d) { return /youse/i.test((d && d.seguradora) || ''); }
+function planoYouse(arr) {
+  const vazio = v => v === null || v === undefined || ['', '—', '-', '–'].includes(String(v).trim());
+  const p = (arr||[]).map((v,i) => ({ v, n: i+1 })).filter(x => !vazio(x.v));
+  return p.length ? p[p.length-1] : null;
+}
+function agruparServicosYouse(coberturas) {
+  const num = v => { const m = String(v||'').match(/^\s*R\$\s*([\d.]+,\d{2})\s*$/); return m ? parseFloat(m[1].replace(/\./g,'').replace(',','.')) : null; };
+  const pequenos = coberturas.filter(c => { const n = num(c.premio); return n !== null && n > 0 && n <= 0.10; });
+  if (pequenos.length < 3) return coberturas;
+  const soma = pequenos.reduce((t,c) => t + num(c.premio), 0);
+  const linha = { nome: 'Serviços incluídos', lmi: pequenos.map(c => c.nome).join(', '), premio: 'R$ ' + soma.toFixed(2).replace('.', ','), franquia: '—' };
+  const out = []; let pos = false;
+  coberturas.forEach(c => { if (pequenos.includes(c)) { if (!pos) { out.push(linha); pos = true; } } else out.push(c); });
+  return out;
 }
 
 // ── Gerar PDF ─────────────────────────────────────────────────────────────────
@@ -742,7 +770,7 @@ function gerarPDF() {
     let cx = mg;
     headers.forEach((h,i) => { doc.text(h, cx+2, y+4); cx += cols[i]; });
     y += 7;
-    d.coberturas.forEach((c,idx) => {
+    (ehYouse(d) ? agruparServicosYouse(d.coberturas) : d.coberturas).forEach((c,idx) => {
       // Quebra o texto de cada célula em várias linhas (sem truncar) e ajusta a altura da linha
       doc.setFontSize(7.5); doc.setFont('helvetica','normal');
       const cells = [c.nome,c.lmi,c.premio,c.franquia].map((v,i) =>
@@ -771,6 +799,12 @@ function gerarPDF() {
   doc.setDrawColor(220,220,220); doc.setLineWidth(0.3);
   doc.rect(mg, y, cw, 7);
   doc.setTextColor(80,80,80); doc.setFontSize(8); doc.setFont('helvetica','normal');
+  if (ehYouse(d)) {
+    const pl = planoYouse(d.parcelas_cartao);
+    doc.text('Fracionamento', mg+3, y+4.5);
+    doc.text(pl ? (pl.n + 'x de ' + pl.v) : '—', mg+cw-3, y+4.5, {align:'right'});
+    y += 7;
+  } else {
   doc.text('Prêmio Líquido', mg+3, y+4.5);
   doc.text(d.premio_liquido||'—', mg+cw-3, y+4.5, {align:'right'});
   y += 7;
@@ -778,6 +812,7 @@ function gerarPDF() {
   doc.text('IOF', mg+3, y+4.5);
   doc.text(d.iof||'—', mg+cw-3, y+4.5, {align:'right'});
   y += 7;
+  }
   doc.setFillColor(26,39,68);
   doc.rect(mg, y, cw, 9, 'F');
   doc.setTextColor(255,255,255); doc.setFontSize(10); doc.setFont('helvetica','bold');
@@ -828,11 +863,32 @@ function gerarPDF() {
   }
 
   const mxSJ = parseInt(String(d.max_parcelas_sem_juros_cartao||'').replace(/\D/g,''), 10);
+  if (ehYouse(d)) {
+    const pl = planoYouse(d.parcelas_cartao);
+    if (pl) {
+      doc.setFillColor(26,39,68);
+      doc.rect(mg, y, cw, 6.5, 'F');
+      doc.setTextColor(255,255,255); doc.setFontSize(7); doc.setFont('helvetica','bold');
+      doc.text('CARTÃO DE CRÉDITO' + (mxSJ ? ' — sem juros' : ''), mg+2, y+4.2);
+      doc.text(pl.n + 'x', mg+cw-25, y+4.2, {align:'center'});
+      y += 6.5;
+      doc.setFillColor(240,245,255);
+      doc.rect(mg, y, cw, 7, 'F');
+      doc.setDrawColor(220,220,220); doc.setLineWidth(0.2);
+      doc.rect(mg, y, cw, 7);
+      doc.setTextColor(100,100,100); doc.setFontSize(7); doc.setFont('helvetica','normal');
+      doc.text('Valor (R$)', mg+2, y+4.5);
+      doc.setTextColor(26,39,68); doc.setFont('helvetica','bold');
+      doc.text(String(pl.v).replace('R$ ',''), mg+cw-25, y+4.5, {align:'center'});
+      y += 9;
+    }
+  } else {
   tabelaPgto(mxSJ ? ('CARTÃO DE CRÉDITO — sem juros até ' + mxSJ + 'x') : 'CARTÃO DE CRÉDITO', d.parcelas_cartao, true);
   tabelaPgto('DÉBITO EM CONTA', d.debito_conta, false);
   tabelaPgto('BOLETO / CARNÊ', d.parcelas_boleto, false);
+  }
 
-  if (d.boleto_avista) {
+  if (d.boleto_avista && !ehYouse(d)) {
     doc.setFillColor(26,39,68);
     doc.rect(mg, y, cw*0.58, 8, 'F');
     doc.setFillColor(253,243,232);
